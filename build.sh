@@ -16,6 +16,8 @@ Build Image.gz-dtb and package an AnyKernel3 ZIP.
   --upload  Publish the ZIP to GitHub Releases using authenticated gh.
 
 Build settings: OUT_DIR, JOBS, NEUTRON_CLANG_DIR.
+ccache is used when installed. Set USE_CCACHE=0 to disable it, or set
+CCACHE_DIR to share a cache across output directories.
 Release settings: RELEASE_REPO (default xc112lg/blossom-4.19-stock-port),
 RELEASE_TAG (default kernel release plus ZIP checksum prefix), RELEASE_TARGET
 (optional branch or commit for a new tag).
@@ -99,11 +101,35 @@ fi
 
 export PATH="$(dirname -- "$clang_path"):$PATH"
 
+cc=clang
+hostcxx=clang++
+if [[ ${USE_CCACHE:-1} != 0 ]] && command -v ccache >/dev/null; then
+    export CCACHE_DIR="${CCACHE_DIR:-$output_dir/ccache}"
+    export CCACHE_TEMPDIR="${CCACHE_TEMPDIR:-$output_dir/.ccache-tmp}"
+    compiler_wrapper="$output_dir/ccache-compiler"
+    # Kbuild tests compiler and assembler features via stdin and /dev/null.
+    cat > "$compiler_wrapper" <<'EOF'
+#!/bin/sh
+compiler=$1
+shift
+for arg in "$@"; do
+    case "$arg" in
+        -|/dev/null) exec "$compiler" "$@" ;;
+    esac
+done
+exec ccache "$compiler" "$@"
+EOF
+    chmod +x "$compiler_wrapper"
+    cc="$compiler_wrapper clang"
+    hostcxx="$compiler_wrapper clang++"
+    printf 'Compiler cache: %s\n' "$CCACHE_DIR"
+fi
+
 make_args=(
     -C "$source_dir" O="$output_dir" ARCH=arm64
-    LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm
+    LLVM=1 LLVM_IAS=1 CC="$cc" LD=ld.lld AR=llvm-ar NM=llvm-nm
     OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump READELF=llvm-readelf
-    HOSTCC=clang HOSTCXX=clang++ CLANG_TRIPLE=aarch64-linux-gnu-
+    HOSTCC="$cc" HOSTCXX="$hostcxx" CLANG_TRIPLE=aarch64-linux-gnu-
     CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
     CROSS_COMPILE_ARM32=${CROSS_COMPILE_ARM32:-arm-linux-gnueabi-}
     CROSS_COMPILE_COMPAT=${CROSS_COMPILE_COMPAT:-arm-linux-gnueabi-}
