@@ -1,6 +1,36 @@
 #!/usr/bin/env bash
-# Build blossom with Neutron Clang. OUT_DIR, JOBS and NEUTRON_CLANG_DIR are optional.
+# Build and package Blossom with Neutron Clang.
 set -euo pipefail
+
+upload=false
+case "${1:-}" in
+    --upload)
+        upload=true
+        shift
+        ;;
+    -h|--help)
+        cat <<'EOF'
+Usage: ./build.sh [--upload]
+
+Build Image.gz-dtb and package an AnyKernel3 ZIP.
+  --upload  Publish the ZIP to GitHub Releases using authenticated gh.
+
+Build settings: OUT_DIR, JOBS, NEUTRON_CLANG_DIR.
+Release settings: RELEASE_REPO (default xc112lg/blossom-4.19-stock-port),
+RELEASE_TAG (default kernel release plus ZIP checksum prefix), RELEASE_TARGET
+(optional branch or commit for a new tag).
+EOF
+        exit 0
+        ;;
+esac
+if [[ $# -ne 0 ]]; then
+    printf 'Unexpected argument: %s\n' "$1" >&2
+    exit 2
+fi
+if $upload; then
+    command -v gh >/dev/null || { printf 'GitHub CLI (gh) is required for --upload.\n' >&2; exit 1; }
+    gh auth status --hostname github.com
+fi
 
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 output_dir=${OUT_DIR:-"$source_dir/.out"}
@@ -118,3 +148,18 @@ package="Blossom-$kernel_release-AnyKernel3.zip"
 )
 mv -- "$staging/$package" "$output_dir/$package"
 printf 'Recovery ZIP: %s/%s\n' "$output_dir" "$package"
+
+if $upload; then
+    repo=${RELEASE_REPO:-xc112lg/blossom-4.19-stock-port}
+    archive="$output_dir/$package"
+    checksum=$(sha256sum "$archive" | cut -d ' ' -f 1)
+    tag=${RELEASE_TAG:-"blossom-$kernel_release-${checksum:0:12}"}
+    target_args=()
+    if [[ -n ${RELEASE_TARGET:-} ]]; then
+        target_args=(--target "$RELEASE_TARGET")
+    fi
+    printf 'AnyKernel3 ZIP for compatible Blossom 4.19 setups.\n\nSHA-256: %s\n' \
+        "$checksum" > "$staging/release-notes.txt"
+    gh release create "$tag" "$archive" --repo "$repo" "${target_args[@]}" \
+        --title "Blossom $kernel_release" --notes-file "$staging/release-notes.txt"
+fi
